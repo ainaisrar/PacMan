@@ -1,0 +1,1516 @@
+
+
+org 0x0100
+jmp  start
+;-------------------------
+;if 1 is entered
+game:
+    mov ax, 0xB800
+    mov es, ax
+    xor di, di     
+    mov ax, 0x0020   
+    mov cx, 80*25
+    rep stosw
+	
+    call draw_maze
+    call init_characters
+    call draw_ghost_box
+    call draw_characters
+    
+    mov word [move_timer], 0
+    mov byte [pacman_should_move], 0
+    
+game_loop:
+ 
+    call check_keyboard
+   
+    mov cx, 0x0FFF      
+delay_loop:
+    push cx
+    mov cx, 0x00FF
+delay_inner:
+    loop delay_inner
+    pop cx
+    loop delay_loop
+    
+    inc word [move_timer]
+    
+    mov ax, [move_timer]
+    mov bl, 1
+    div bl
+    cmp ah, 0
+    jne skip_ghost_move
+    
+    call move_ghosts
+    
+skip_ghost_move:
+    cmp byte [pacman_should_move], 1
+    jne skip_pacman_move
+    
+    call move_pacman
+    
+    mov byte [pacman_should_move], 0
+    
+skip_pacman_move:
+    call draw_characters  
+    
+    call check_ghost_collision
+    cmp al, 1
+    je game_over
+    
+    jmp game_loop  
+	
+
+game_over:
+    mov ax, 0xB800
+    mov es, ax
+    xor di, di
+    mov ax, 0x0720
+    mov cx, 80*25
+    rep stosw
+    
+    mov si, game_over_text
+    
+    mov di, (80*8 + 15)*2
+    
+    mov ah, 0x0E
+    
+print_game_over:
+    lodsb
+    cmp al, 0
+    je print_done
+    
+    cmp al, 13
+    je print_cr
+    cmp al, 10
+    je print_lf
+    
+    stosw
+    jmp print_game_over
+    
+print_cr:
+    mov ax, di
+    mov bx, 160
+    xor dx, dx
+    div bx
+    mul bx
+    mov di, ax
+    jmp print_game_over
+    
+print_lf:
+    add di, 160
+    
+    mov ax, di
+    mov bx, 160
+    xor dx, dx
+    div bx
+    mul bx
+    add ax, 15*2
+    mov di, ax
+    
+    jmp print_game_over
+    
+print_done1:
+    mov ah, 0
+    int 16h
+    
+    mov ax, 0x4C00
+    int 21h
+    
+move_timer dw 0
+pacman_should_move db 0
+
+ghost1_x dw 15
+ghost1_y dw 10
+ghost1_color db 0x0C
+ghost1_dir db 1      
+ghost1_stuck_count db 0
+
+ghost2_x dw 18
+ghost2_y dw 10  
+ghost2_color db 0x0B
+ghost2_dir db 3     
+ghost2_stuck_count db 0 
+
+ghost3_x dw 21
+ghost3_y dw 10
+ghost3_color db 0x0D
+ghost3_dir db 0     
+ghost3_stuck_count db 0 
+
+pacman_x dw 24
+pacman_y dw 15
+pacman_dir db 1
+pacman_mouth db 0
+
+check_keyboard:
+    mov ah, 0x01
+    int 0x16
+    jz no_key
+
+    mov ah, 0x00
+    int 0x16
+
+    cmp ah, 0x48
+    je set_dir_up
+    cmp ah, 0x4D
+    je set_dir_right
+    cmp ah, 0x50
+    je set_dir_down
+    cmp ah, 0x4B
+    je set_dir_left
+
+    jmp no_key
+	
+set_dir_up:
+    mov byte [pacman_dir], 0
+    mov byte [pacman_should_move], 1
+    ret
+set_dir_right:
+    mov byte [pacman_dir], 1
+    mov byte [pacman_should_move], 1
+    ret
+set_dir_down:
+    mov byte [pacman_dir], 2
+    mov byte [pacman_should_move], 1
+    ret
+set_dir_left:
+    mov byte [pacman_dir], 3
+    mov byte [pacman_should_move], 1
+    ret
+    
+no_key:
+    ret
+
+move_pacman:
+    mov al, [pacman_dir]
+    mov bx, 0
+    cmp al, 0
+    jne check_right
+    dec word [pacman_y]
+    jmp end_move
+check_right:
+    cmp al, 1
+    jne check_down
+    inc word [pacman_x]
+    jmp end_move
+check_down:
+    cmp al, 2
+    jne check_left
+    inc word [pacman_y]
+    jmp end_move
+check_left:
+    cmp al, 3
+    jne end_move
+    dec word [pacman_x]
+	
+end_move:
+    ret
+    
+check_pacman_position:
+    call is_wall
+    
+    cmp al, 1
+    je pacman_move_failed
+    
+    mov [pacman_x], bx
+    mov [pacman_y], cx
+    
+    xor byte [pacman_mouth], 1
+    
+    jmp pacman_done
+    
+pacman_move_failed:
+    
+pacman_done:
+    pop word [pacman_y]
+    pop word [pacman_x]
+    ret
+
+check_ghost_collision:
+    push bx
+    push cx
+    
+    mov bx, [pacman_x]
+    mov cx, [pacman_y]
+    
+    cmp bx, [ghost1_x]
+    jne check_ghost2
+    cmp cx, [ghost1_y]
+    jne check_ghost2
+    mov al, 1
+    jmp collision_check_done
+    
+check_ghost2:
+    cmp bx, [ghost2_x]
+    jne check_ghost3
+    cmp cx, [ghost2_y]
+    jne check_ghost3
+    mov al, 1
+    jmp collision_check_done
+    
+check_ghost3:
+    cmp bx, [ghost3_x]
+    jne no_collision
+    cmp cx, [ghost3_y]
+    jne no_collision
+    mov al, 1
+    jmp collision_check_done
+    
+no_collision:
+    mov al, 0
+    
+collision_check_done:
+    pop cx
+    pop bx
+    ret
+   
+init_characters:
+    mov word [ghost1_x], 15
+    mov word [ghost1_y], 10
+    mov word [ghost2_x], 18
+    mov word [ghost2_y], 10
+    mov word [ghost3_x], 21
+    mov word [ghost3_y], 10
+    mov word [pacman_x], 24
+    mov word [pacman_y], 15
+    mov byte [ghost1_dir], 1
+    mov byte [ghost2_dir], 3
+    mov byte [ghost3_dir], 0
+    mov byte [pacman_dir], 1
+    mov byte [ghost1_stuck_count], 0
+    mov byte [ghost2_stuck_count], 0
+    mov byte [ghost3_stuck_count], 0
+    mov byte [pacman_mouth], 0
+    ret
+
+draw_maze:
+    mov si, maze_data
+    mov cx, maze_rows
+    mov bx, 2   
+	
+draw_row:
+    push cx
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12 to center the wider maze
+    mov ax, bx
+    mov dx, 80*2
+    mul dx
+    add di, ax   
+    mov cx, maze_cols
+	
+draw_col:
+    lodsb             
+    cmp al, 0
+    je draw_dot      
+    cmp al, 3
+    je draw_power_pellet  
+    mov ah, 0x0B
+    cmp al, 2
+    jne draw
+	
+draw:
+    mov al, 0xDB      
+    stosw
+    jmp next
+draw_dot:
+    mov ah, 0x0F     
+    mov al, 0xFA    
+    stosw
+    jmp next
+	
+draw_power_pellet:
+    mov ah, 0x0F       
+    mov al, 0x09       
+    stosw
+    jmp next
+	
+next:
+    loop draw_col  
+    inc bx          
+    pop cx
+    loop draw_row
+    ret
+
+
+
+draw_characters:
+    call redraw_pacman_position
+    call redraw_ghost_positions
+    
+    mov ax, [pacman_y]
+    mov bx, [pacman_x]
+    call calculate_screen_pos
+    mov di, ax
+    mov ah, 0x0E       
+    
+    mov al, [pacman_dir]
+    cmp al, 0
+    je draw_pacman_up
+    cmp al, 1
+    je draw_pacman_right
+    cmp al, 2
+    je draw_pacman_down
+    cmp al, 3
+    je draw_pacman_left
+    
+draw_pacman_right:
+    cmp byte [pacman_mouth], 0
+    je pacman_closed_right
+    mov al, 0x3E
+    jmp draw_pacman_char
+pacman_closed_right:
+    mov al, 0x10
+    jmp draw_pacman_char
+    
+draw_pacman_left:
+    cmp byte [pacman_mouth], 0
+    je pacman_closed_left
+    mov al, 0x3C
+    jmp draw_pacman_char
+pacman_closed_left:
+    mov al, 0x10
+    jmp draw_pacman_char
+    
+draw_pacman_up:
+    cmp byte [pacman_mouth], 0
+    je pacman_closed_up
+    mov al, 0x5E
+    jmp draw_pacman_char
+pacman_closed_up:
+    mov al, 0x10
+    jmp draw_pacman_char
+    
+draw_pacman_down:
+    cmp byte [pacman_mouth], 0
+    je pacman_closed_down
+    mov al, 0x76
+    jmp draw_pacman_char
+pacman_closed_down:
+    mov al, 0x10
+    
+draw_pacman_char:
+    stosw
+    
+    mov ax, [ghost1_y]
+    mov bx, [ghost1_x]  
+    call calculate_screen_pos
+    mov di, ax
+    mov ah, [ghost1_color]
+    mov al, 0x0C       
+    stosw
+    mov ax, [ghost2_y]
+    mov bx, [ghost2_x]
+    call calculate_screen_pos
+    mov di, ax
+    mov ah, [ghost2_color]
+    mov al, 0x0C        
+    stosw
+    mov ax, [ghost3_y]
+    mov bx, [ghost3_x]
+    call calculate_screen_pos
+    mov di, ax
+    mov ah, [ghost3_color]
+    mov al, 0x0C     
+    stosw  
+    ret
+
+pacman_prev_x dw 24
+pacman_prev_y dw 15
+ghost1_prev_x dw 15
+ghost1_prev_y dw 10
+ghost2_prev_x dw 18
+ghost2_prev_y dw 10
+ghost3_prev_x dw 21
+ghost3_prev_y dw 10
+
+redraw_pacman_position:
+    mov bx, [pacman_prev_x]
+    mov cx, [pacman_prev_y]
+    call get_maze_cell_type
+    call draw_cell_type
+    mov ax, [pacman_x]
+    mov [pacman_prev_x], ax
+    mov ax, [pacman_y]
+    mov [pacman_prev_y], ax
+    ret
+
+redraw_ghost_positions:
+    mov bx, [ghost1_prev_x]
+    mov cx, [ghost1_prev_y]
+    call get_maze_cell_type
+    call draw_cell_type
+    mov bx, [ghost2_prev_x]
+    mov cx, [ghost2_prev_y]
+    call get_maze_cell_type
+    call draw_cell_type
+    mov bx, [ghost3_prev_x]
+    mov cx, [ghost3_prev_y]
+    call get_maze_cell_type
+    call draw_cell_type
+    mov ax, [ghost1_x]
+    mov [ghost1_prev_x], ax
+    mov ax, [ghost1_y]
+    mov [ghost1_prev_y], ax
+    
+    mov ax, [ghost2_x]
+    mov [ghost2_prev_x], ax
+    mov ax, [ghost2_y]
+    mov [ghost2_prev_y], ax
+    
+    mov ax, [ghost3_x]
+    mov [ghost3_prev_x], ax
+    mov ax, [ghost3_y] 
+    ret
+
+get_maze_cell_type:
+    push bx
+    push cx
+    push si
+	pushf
+    mov ax, cx
+    mov si, maze_cols
+    mul si       
+    add ax, bx   
+    mov si, maze_data
+    add si, ax
+    mov al, [si]
+    
+	popf
+    pop si
+    pop cx
+    pop bx
+    ret
+
+draw_cell_type:
+    push ax
+    push bx
+    push cx
+    
+
+    mov ax, cx
+    call calculate_screen_pos
+    mov di, ax
+    
+    pop cx
+    pop bx
+    pop ax
+    
+
+    cmp al, 0  
+    je draw_cell_dot
+    cmp al, 1  
+    je draw_cell_wall
+    cmp al, 2
+    je draw_cell_gate
+    cmp al, 3
+    je draw_cell_power
+    
+    mov ah, 0x0F
+    mov al, ' '
+    stosw
+    jmp draw_cell_done
+    
+draw_cell_dot:
+    mov ah, 0x0F
+    mov al, 0xFA
+    stosw
+    jmp draw_cell_done
+    
+draw_cell_wall:
+    mov ah, 0x0B
+    mov al, 0xDB
+    stosw
+    jmp draw_cell_done
+    
+draw_cell_gate:
+    mov ah, 0x0B
+    mov al, 0xDB
+    stosw
+    jmp draw_cell_done
+    
+draw_cell_power:
+    mov ah, 0x0F
+    mov al, 0x09
+    stosw
+    
+draw_cell_done:
+    ret
+
+calculate_screen_pos:
+    push bx
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12 to center the wider maze
+    mov dx, 80*2
+    mul dx
+    pop bx
+    add ax, bx
+    add ax, bx
+    add di, ax
+    mov ax, di
+    ret
+
+get_random:
+    push bx
+    push cx
+    mov ax, [random_seed]
+    mov bx, 4E6Dh  
+    mov dx, 41C6h  
+    mul bx
+    add ax, 12345
+    mov [random_seed], ax
+    mov bx, 4
+    xor dx, dx
+    div bx      
+    mov ax, dx
+    pop cx
+    pop bx
+    ret
+
+random_seed dw 0x1234
+
+is_valid_path:
+    push bx
+    push cx
+    push si
+    pushf
+    
+    cmp bx, 0
+    jl invalid_path
+    cmp bx, maze_cols-1
+    jge invalid_path
+    cmp cx, 0
+    jl invalid_path
+    cmp cx, maze_rows-1
+    jge invalid_path
+    
+    mov ax, cx
+    mov si, maze_cols
+    mul si
+    add ax, bx
+    mov si, maze_data
+    add si, ax
+    
+    mov al, [si]
+    cmp al, 1
+    je invalid_path
+    cmp al, 2
+    je invalid_path
+    
+    mov al, 0
+    jmp path_check_done
+    
+invalid_path:
+    mov al, 1
+path_check_done:
+    popf
+    pop si
+    pop cx
+    pop bx
+    ret
+
+is_wall:
+    call is_valid_path
+    ret
+
+move_ghosts:
+    mov bx, [ghost1_x]
+    mov cx, [ghost1_y]
+    mov dl, [ghost1_dir]
+    mov dh, [ghost1_stuck_count]
+    
+    cmp dh, 3
+    jge ghost1_find_new_path
+    
+    call get_random
+    and ax, 1
+    jnz check_ghost1_junction
+    
+    mov al, [pacman_x]
+    cmp bx, ax           
+    jl chase_right1     
+    jg chase_left1       
+    jmp check_y1        
+    
+chase_right1:
+    mov dl, 1
+    jmp move_ghost1
+    
+chase_left1:
+    mov dl, 3
+    jmp move_ghost1
+    
+check_y1:
+    mov al, [pacman_y]
+    cmp cx, ax           
+    jl chase_down1        
+    jg chase_up1         
+    jmp check_ghost1_junction 
+    
+chase_up1:
+    mov dl, 0
+    jmp move_ghost1
+    
+chase_down1:
+    mov dl, 2
+    jmp move_ghost1
+    
+check_ghost1_junction:
+    mov al, dl         
+    push bx
+    push cx
+    
+    xor dh, dh        
+    
+    dec cx
+    call is_wall
+    cmp al, 1
+    je ghost1_check_right
+    inc dh
+    
+ghost1_check_right:
+    mov cx, [ghost1_y]  
+    inc bx
+    call is_wall
+    cmp al, 1
+    je ghost1_check_down
+    inc dh
+    
+ghost1_check_down:
+    mov bx, [ghost1_x] 
+    inc cx
+    call is_wall
+    cmp al, 1
+    je ghost1_check_left
+    inc dh
+    
+ghost1_check_left:
+    mov cx, [ghost1_y]
+    dec bx
+    call is_wall
+    cmp al, 1
+    je ghost1_junction_done
+    inc dh
+    
+ghost1_junction_done:
+    pop cx
+    pop bx
+    
+ 
+    cmp dh, 3
+    jl ghost1_no_junction
+    
+    call get_random
+    and ax, 1
+    jnz ghost1_no_junction
+    
+    mov al, [pacman_x]
+    cmp bx, ax
+    jl ghost1_junction_right
+    jg ghost1_junction_left
+    
+    mov al, [pacman_y]
+    cmp cx, ax
+    jl ghost1_junction_down
+    jg ghost1_junction_up
+    jmp ghost1_no_junction
+    
+ghost1_junction_right:
+    mov dl, 1
+    jmp move_ghost1
+    
+ghost1_junction_left:
+    mov dl, 3
+    jmp move_ghost1
+    
+ghost1_junction_up:
+    mov dl, 0
+    jmp move_ghost1
+    
+ghost1_junction_down:
+    mov dl, 2
+    jmp move_ghost1
+    
+ghost1_no_junction:
+    jmp move_ghost1
+
+ghost1_find_new_path:
+    call get_random
+    mov dl, al
+    xor dh, dh
+    
+move_ghost1:
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost1
+    
+    inc dh
+    
+    mov dl, 0
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost1_with_dir
+
+    mov dl, 1
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost1_with_dir
+
+    mov dl, 2
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost1_with_dir
+
+    mov dl, 3
+    call move_ghost
+    
+moved_ghost1_with_dir:
+    mov [ghost1_dir], dl
+    
+moved_ghost1:
+    mov [ghost1_x], bx
+    mov [ghost1_y], cx
+    mov [ghost1_dir], dl
+    mov [ghost1_stuck_count], dh
+    
+    mov bx, [ghost2_x]
+    mov cx, [ghost2_y]
+    mov dl, [ghost2_dir]
+    mov dh, [ghost2_stuck_count]
+    
+    cmp dh, 3
+    jge ghost2_find_new_path
+    
+    call get_random
+    cmp ax, 0
+    jne check_ghost2_junction
+    
+    call get_random
+    mov dl, al
+    jmp move_ghost2
+    
+check_ghost2_junction:
+    mov al, dl
+    push bx
+    push cx
+    
+    xor dh, dh
+    
+    dec cx
+    call is_wall
+    cmp al, 1
+    je ghost2_check_right
+    inc dh
+    
+ghost2_check_right:
+    mov cx, [ghost2_y]
+    inc bx
+    call is_wall
+    cmp al, 1
+    je ghost2_check_down
+    inc dh
+    
+ghost2_check_down:
+    mov bx, [ghost2_x]
+    inc cx
+    call is_wall
+    cmp al, 1
+    je ghost2_check_left
+    inc dh
+    
+ghost2_check_left:
+    mov cx, [ghost2_y]
+    dec bx
+    call is_wall
+    cmp al, 1
+    je ghost2_junction_done
+    inc dh
+    
+ghost2_junction_done:
+    pop cx
+    pop bx
+    
+    cmp dh, 3
+    jl ghost2_no_junction
+    
+    call get_random
+    cmp ax, 3
+    je ghost2_no_junction
+    
+    call get_random
+    mov dl, al
+    jmp move_ghost2
+    
+ghost2_no_junction:
+    jmp move_ghost2
+    
+ghost2_find_new_path:
+    call get_random
+    mov dl, al
+    xor dh, dh
+    
+move_ghost2:
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost2
+    
+    inc dh
+    
+    mov dl, 0
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost2_with_dir
+
+    mov dl, 1
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost2_with_dir
+
+    mov dl, 2
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost2_with_dir
+
+    mov dl, 3
+    call move_ghost
+    
+moved_ghost2_with_dir:
+    mov [ghost2_dir], dl
+    
+moved_ghost2:
+    mov [ghost2_x], bx
+    mov [ghost2_y], cx
+    mov [ghost2_dir], dl
+    mov [ghost2_stuck_count], dh
+    
+    mov bx, [ghost3_x]
+    mov cx, [ghost3_y]
+    mov dl, [ghost3_dir]
+    mov dh, [ghost3_stuck_count]
+    
+    cmp dh, 3
+    jge ghost3_find_new_path
+    
+    call get_random
+    and ax, 1
+    jnz check_ghost3_junction
+    
+    call get_random
+    mov dl, al
+    jmp move_ghost3
+    
+check_ghost3_junction:
+    mov al, dl
+    push bx
+    push cx
+    
+    xor dh, dh
+    
+    dec cx
+    call is_wall
+    cmp al, 1
+    je ghost3_check_right
+    inc dh
+    
+ghost3_check_right:
+    mov cx, [ghost3_y]
+    inc bx
+    call is_wall
+    cmp al, 1
+    je ghost3_check_down
+    inc dh
+    
+ghost3_check_down:
+    mov bx, [ghost3_x]
+    inc cx
+    call is_wall
+    cmp al, 1
+    je ghost3_check_left
+    inc dh
+    
+ghost3_check_left:
+    mov cx, [ghost3_y]
+    dec bx
+    call is_wall
+    cmp al, 1
+    je ghost3_junction_done
+    inc dh
+    
+ghost3_junction_done:
+    pop cx
+    pop bx
+    
+    cmp dh, 3
+    jl ghost3_no_junction
+    
+    call get_random
+    mov dl, al
+    jmp move_ghost3
+    
+ghost3_no_junction:
+    call get_random
+    cmp ax, 0
+    jne move_ghost3
+    
+    call get_random
+    mov dl, al
+    
+ghost3_find_new_path:
+    call get_random
+    mov dl, al
+    xor dh, dh
+    
+move_ghost3:
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost3
+    
+    inc dh
+    
+    mov dl, 0
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost3_with_dir
+
+    mov dl, 1
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost3_with_dir
+
+    mov dl, 2
+    call move_ghost
+    cmp ah, 0
+    jne moved_ghost3_with_dir
+
+    mov dl, 3
+    call move_ghost
+    
+moved_ghost3_with_dir:
+    mov [ghost3_dir], dl
+    
+moved_ghost3:
+    mov [ghost3_x], bx
+    mov [ghost3_y], cx
+    mov [ghost3_dir], dl
+    mov [ghost3_stuck_count], dh
+    
+    ret
+
+move_ghost:
+    push dx
+    push bx
+    push cx
+    
+    cmp dl, 0
+    je try_move_up
+    cmp dl, 1
+    je try_move_right
+    cmp dl, 2
+    je try_move_down
+    cmp dl, 3
+    je try_move_left
+    jmp move_failed
+    
+try_move_up:
+    dec cx
+    jmp check_position
+    
+try_move_right:
+    inc bx
+    jmp check_position
+    
+try_move_down:
+    inc cx
+    jmp check_position
+    
+try_move_left:
+    dec bx
+    
+check_position:
+    call is_wall
+    
+    cmp al, 1
+    je move_failed
+    
+    pop ax
+    pop ax
+    mov ah, 1
+    pop dx
+    ret
+    
+move_failed:
+    pop cx
+    pop bx
+    mov ah, 0
+    pop dx
+    ret
+
+draw_ghost_box:
+   mov ah, 0x01    
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 9         
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 14*2        
+    mov al, 0xC4      
+    mov cx, 9         
+    rep stosw
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 11        
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 14*2       
+    mov al, 0xC4      
+    mov cx, 9     
+    rep stosw
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 9         
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 14*2      
+    mov ah, 0x01       
+    mov al, 0xDA       
+    stosw
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 9          
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 22*2       
+    mov ah, 0x01     
+    mov al, 0xBF       
+    stosw
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 11         
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 14*2       
+    mov ah, 0x01       
+    mov al, 0xC0       
+    stosw
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 11        
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 22*2      
+    mov ah, 0x01      
+    mov al, 0xD9       
+    stosw 
+    mov di, (80*2 + 12)*2  ; Changed from 20 to 12
+    mov ax, 11         
+    mov bx, 80*2
+    mul bx
+    add di, ax
+    add di, 18*2         
+    mov ah, 0x0E      
+    mov al, 0xCD       
+    stosw   
+    ret
+; Maze data (0 = dot space, 1 = wall, 2 = ghost gate, 3 = power pellet)
+maze_rows equ 21
+maze_cols equ 56
+maze_data:
+    db 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+    db 1,3,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,3,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,3,1
+    db 1,0,1,1,1,0,1,1,1,1,1,1,1,0,1,0,1,1,1,1,1,1,1,0,1,0,1,1,1,0,1,1,1,1,1,1,1,1,0,1,0,1,1,1,0,1,1,1,1,1,1,1,1,1,0,1
+    db 1,0,1,1,1,0,1,1,1,1,1,1,1,0,1,0,1,1,1,1,1,1,1,0,1,0,1,1,1,0,1,1,1,1,1,1,1,1,0,1,0,1,1,1,0,1,1,1,1,1,1,1,1,1,0,1
+    db 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1
+    db 1,0,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,0,1,0,1,1,1,0,1,1,0,1,1,1,1,1,1,0,1
+    db 1,0,0,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,1,1,0,0,0,0,0,0,1,1,0,0,0,1,1,0,0,0,0,0,1,0,0,0,0,0,1,1,0,0,0,0,0,0,0,0,1
+    db 1,1,1,1,1,0,1,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,1,0,1,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,0,1
+    db 1,1,1,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1,1,1,1,1,1,1,1,1,0,1,1,0,0,0,0,0,0,0,0,1
+    db 1,1,1,1,1,0,1,1,0,1,1,1,1,2,2,2,2,1,1,1,1,1,1,1,1,2,2,2,2,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,0,1
+    db 1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,1
+    db 1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,1,1,1,0,1
+    db 1,1,1,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1,1,1,1,1,1,1,1,1,1,0,1,1,0,0,0,0,0,0,0,0,1
+    db 1,0,0,0,0,0,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,0,0,0,0,0,0,1,0,0,0,0,0,1,1,0,1,1,1,1,1,1,0,1
+    db 1,0,1,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,0,1,1,0,1,1,1,1,1,1,0,1
+    db 1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,1,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,1
+    db 1,1,1,0,1,0,1,1,1,1,1,1,1,1,1,1,0,1,1,0,1,1,0,1,1,1,1,1,1,1,1,1,1,0,1,0,1,1,0,1,1,1,0,1,0,1,1,1,1,1,1,1,1,1,0,1
+    db 1,3,0,0,0,0,1,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,1,0,0,0,0,0,3,1,3,0,0,0,0,1,1,0,0,0,0,0,0,0,3,1
+    db 1,0,1,1,1,1,1,1,0,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,0,1,1,1,1,1,1,1,0,1,0,1,1,1,1,1,1,0,1,1,1,1,1,1,0,1
+    db 1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1
+    db 1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1
+;---------------------------------------------------------------------------------------------	
+	 game_over_text: 
+                     db '//  __   _____  _   _      _     ___  ____ _____  //',13 ,10
+                     db '//  \ \ / / _ \| | | |    | |   / _ \/ ___|_   _| //',13, 10
+                     db '//   \ V / | | | | | |    | |  | | | \___ \ | |   //',13, 10
+                     db '//    | || |_| | |_| |    | |__| |_| |___) || |   //', 13,10
+                     db '//    |_| \___/ \___/     |_____\___/|____/ |_|   //',13, 10
+                     db '////////////////////////////////////////////////////',13, 10
+                     db 0
+					 
+	;------------------------------------------------------------------------------------------
+	melody: 
+dw 660, 660, 0, 660, 0, 520, 660, 0    
+dw 784, 0, 0, 392, 0, 0, 523, 0        
+dw 660, 660, 0, 660, 0, 520, 660, 0   
+dw 784, 0, 0, 392, 0, 0, 523, 0       
+tempo: dw 5      
+
+	;orginal start
+start:
+    mov ax, 0003h
+    int 10h
+    mov ax, 0B800h
+    mov es, ax
+    call clear_screen
+mov si, 0       ; Start with the first note in the array
+play_loop1:
+    call play_note1  ; Play the current note
+    add si, 2       ; Move to the next note
+    cmp si, 32      ; Check if we've reached the end of the melody array
+    jne play_loop1
+       call display_pacman
+sc2:
+mov si, 0       ; Start with the first note in the array
+play_loop11:
+    call play_note1  ; Play the current note
+    add si, 2       ; Move to the next note
+    cmp si, 32      ; Check if we've reached the end of the melody array
+    jne play_loop11
+   call names
+   
+    mov ah, 0
+    int 16h
+    call clear_screen
+	mov si, 0       ; Start with the first note in the array
+play_loop111:
+    call play_note1  ; Play the current note
+    add si, 2       ; Move to the next note
+    cmp si, 32      ; Check if we've reached the end of the melody array
+    jne play_loop111
+    call display_menu
+ mov ah, 0
+    int 0x16        
+    cmp al, '1'
+	
+       je game   
+cmp al,'2'
+
+je display_exit	   
+    mov ax, 4C00h
+    int 21h
+;-------------------------------
+; Clear the screen
+clear_screen:
+    mov cx, 2000        
+    mov di, 0           
+    mov ax, 0720h       
+clear_loop:
+    mov [es:di], ax     
+    add di, 2          
+    loop clear_loop
+    ret
+
+;-------------------------------
+; Display PAC-MAN graphic
+display_pacman:
+  mov ah, 0
+    mov al, 3
+    int 10h
+
+    mov ah, 03h
+    mov bh, 0
+    int 10h
+
+    mov ah, 02h
+    mov bh, 0
+    mov dh, 10
+    mov dl, 20
+    int 10h
+    mov si, pacman_line1
+    call display_string
+
+    mov ah, 02h
+    mov bh, 0
+    mov dh, 11
+    mov dl, 20
+    int 10h
+    mov si, pacman_line2
+    call display_string
+
+    mov ah, 02h
+    mov bh, 0
+    mov dh, 12
+    mov dl, 20
+    int 10h
+    mov si, pacman_line3
+    call display_string
+
+    mov ah, 02h
+    mov bh, 0
+    mov dh, 13
+    mov dl, 20
+    int 10h
+    mov si, pacman_line4
+    call display_string
+ret 
+	;----------------------------------
+	;game exited
+	display_exit:
+    call clear_screen
+    mov ah, 0      
+    mov al, 3       
+    int 10h        
+    mov ah, 03h     
+    mov bh, 0       
+    int 10h         
+    
+    mov ah, 02h     
+    mov bh, 0       
+    mov dh, 9       
+    mov dl, 5       
+    int 10h         
+    mov si, li4
+    call display_string
+
+    mov ah, 02h    
+    mov bh, 0       
+    mov dh, 10     
+    mov dl, 5      
+    int 10h         
+    mov si, li41
+    call display_string
+
+    mov ah, 02h    
+    mov bh, 0       
+    mov dh, 11      
+    mov dl, 5       
+    int 10h         
+    mov si, li42
+    call display_string
+	
+    mov ah, 02h    
+    mov bh, 0       
+    mov dh, 12      
+    mov dl, 5       
+    int 10h         
+    mov si, li43
+    call display_string
+
+    mov ah, 02h     
+    mov bh, 0       
+    mov dh, 13      
+    mov dl, 5       
+    int 10h         
+    mov si, li44
+    call display_string
+   
+    ret
+;--------------------------
+;display additional info
+names:
+   mov ah, 02h
+    mov bh, 0
+    mov dh, 18
+    mov dl, 10
+    int 10h
+    mov si, name_l1
+    call display_string
+
+    mov ah, 02h
+    mov bh, 0
+    mov dh, 19
+    mov dl, 10
+    int 10h
+    mov si, name_l2
+    call display_string
+
+    mov ah, 02h
+    mov bh, 0
+    mov dh, 20
+    mov dl, 10
+    int 10h
+    mov si, name_l3
+    call display_string 
+    ret
+;-------------------------------
+display_string:
+.loop:
+    lodsb
+    or al, al
+    jz .done
+    mov ah, 09h
+    mov bh, 0
+    mov bl, 0Eh
+    mov cx, 1
+    int 10h
+    mov ah, 03h
+    mov bh, 0
+    int 10h
+    inc dl
+    mov ah, 02h
+    int 10h
+    jmp .loop
+.done:
+    ret
+	;----------------------------
+; Print a line from memory
+print_line:
+    push di             
+    mov ah, 0Eh        
+print_loop:
+    lodsb               
+    or al, al          
+    jz print_done       
+    mov [es:di], al     
+    mov [es:di+1], ah   
+    add di, 2           
+    jmp print_loop      
+
+print_done:
+    pop di              
+    ret
+
+;-------------------------------
+; Menu display function
+display_menu:
+    mov ah, 06h         
+    mov al, 0           
+    mov bh, 0Eh        
+    mov cx, 0           
+    mov dx, 184Fh       
+    int 10h             
+    mov ah, 02h         
+    mov bh, 0           
+    mov dh, 8           
+    mov dl, 20         
+    int 10h             
+
+    ; Print menu options
+    mov dx, line1
+    call print_string_centered
+    mov dx, l1
+    call print_string_centered
+    mov dx, l11
+    call print_string_centered
+    mov dx, l12
+    call print_string_centered
+
+    mov dx, line2
+    call print_string_centered
+    mov dx, l2
+    call print_string_centered
+    mov dx, l21
+    call print_string_centered
+    mov dx, l22
+    call print_string_centered
+
+    ret
+
+;-------------------------------
+; Print centered string
+print_string_centered:
+    push ax
+    push bx
+    push cx
+    push dx
+    mov ah, 9            
+    int 0x21
+    mov ah, 03h          
+    mov bh, 0            
+    int 10h
+    inc dh               
+    mov dl, 20           
+    mov ah, 02h         
+    int 10h
+    pop dx
+    pop cx
+    pop bx
+    pop ax
+    ret
+	
+	delay1:
+    push cx
+    push dx
+    mov dx, [tempo] ; Use tempo for dynamic delay control
+l212:
+    mov cx, 0xffff
+l112: 
+    loop l112
+    dec dx
+    cmp dx, 0
+    jne l212
+    pop dx
+    pop cx
+    ret
+
+	play_note1:
+    push ax         ; Save registers
+    push bx
+    push dx
+    mov bx, [melody + si] ; Access the divisor for the current note
+    call sound      ; Call the sound function to play the note
+
+    pop dx          ; Restore registers
+    pop bx
+    pop ax
+    ret
+
+sound:
+    in al, 61h
+    push ax        
+
+   
+    or al, 3h
+    out 61h, al
+
+   
+    mov al, 0b6h    
+    out 43h, al
+
+   
+    mov ax, bx      
+    out 42h, al     ; Send the LSB (lower byte)
+    mov al, ah      ; Get the MSB (higher byte)
+    out 42h, al     ; Send the MSB (higher byte)
+
+    call delay1      ; Play the sound for a duration based on delay
+
+    ; Restore the previous state of port 0x61
+    pop ax          ; Restore speaker state
+    out 61h, al
+    ret
+
+;-------------------------------
+game_exit           db '                               ',0
+li4             db  '  ____    _    __  __ _____   _______  _____ _____ _____ ____  ',0
+li41            db ' / ___|  / \  |  \/  | ____| | ____\ \/ /_ _|_   _| ____|  _ \ ',0
+ li42           db '| |  _  / _ \ | |\/| |  _|   |  _|  \  / | |  | | |  _| | | | |',0
+ li43           db '| |_| |/ ___ \| |  | | |___  | |___ /  \ | |  | | | |___| |_| |',0
+  li44          db ' \____/_/   \_\_|  |_|_____| |_____/_/\_\___| |_| |_____|____/ ',0
+  
+   ;---------------------
+
+pacman_line1:
+    db " ____    ____     ____     __  __     ____    _   _ ", 0
+pacman_line2:
+    db "(  _ \  (  _ \   / ___)   (  \/  )   (  _ \  ( \ / )", 0
+pacman_line3:
+    db " )___/   )   /  ( ( __    )      (    )   /   )   (  ", 0
+pacman_line4:
+    db "(__)    (__\_)   \____)   (_/\/\_)   (__\_)  (_/\_)", 0
+
+;------------------------------
+
+name_l1: db "AINA ALI",0
+name_l2:  db "23L-0841",0
+name_l3:  db "4th semester",0
+
+;-------------------------------
+
+line1   db '   *   *     *   *   *   *   * ', 13, 10, '$'
+l1      db '  / \ / \   / \ / \ / \ / \ / \', 13, 10, '$'
+l11     db ' ( 1 | : ) ( S | T | A | R | T )', 13, 10, '$'
+l12     db '  \ / \ /   \ / \ / \ / \ / \ /  ', 13, 10, '$'
+
+line2   db '   *   *     *   *   *   *   ', 13, 10, '$'
+l2      db '  / \ / \   / \ / \ / \ / \ ', 13, 10, '$'
+l21     db ' ( 2 | : ) ( E | X | I | T )', 13, 10, '$'
+l22     db '  \ / \ /   \ / \ / \ / \ / ', 13, 10, '$'
+
